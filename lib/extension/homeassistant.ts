@@ -19,6 +19,7 @@ interface Discovered {
     messages: {[s: string]: {payload: string; published: boolean}};
     triggers: Set<string>;
     discovered: boolean;
+    definition?: zhc.Definition;
 }
 
 interface ActionData {
@@ -1800,6 +1801,7 @@ export class HomeAssistant extends Extension {
 
         const discovered = this.getDiscovered(entity);
         discovered.discovered = true;
+        discovered.definition = isDevice ? entity.definition : undefined;
         const lastDiscoveredTopics = Object.keys(discovered.messages);
         const newDiscoveredTopics = new Set<string>();
 
@@ -2144,7 +2146,9 @@ export class HomeAssistant extends Extension {
     }
 
     @bind async onZigbeeEvent(data: {device: Device}): Promise<void> {
-        if (!this.getDiscovered(data.device).discovered) {
+        const discovered = this.getDiscovered(data.device);
+        // Sleepy devices may report their model after they have already been discovered.
+        if (!discovered.discovered || discovered.definition !== data.device.definition) {
             await this.discover(data.device);
         }
     }

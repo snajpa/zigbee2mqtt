@@ -1567,6 +1567,54 @@ describe("Extension: HomeAssistant", () => {
         });
     });
 
+    it("Should rediscover a generated device when its definition changes", async () => {
+        const device = devices.unsupported2;
+        const entity = getZ2MEntity(device) as Device;
+        const modelID = device.modelID;
+        assert(entity.definition?.generated);
+        // @ts-expect-error private
+        expect(extension.getDiscovered(entity).discovered).toBe(true);
+        const definition = {
+            ...entity.definition,
+            generated: false,
+            model: "late-identified-model",
+            vendor: "Example",
+            description: "Late identified sensor",
+            exposes: [new zhc.Numeric("temperature", zhc.access.STATE).withUnit("°C")],
+        };
+        const findByDevice = vi.spyOn(zhc, "findByDevice").mockResolvedValueOnce(definition);
+        try {
+            mockMQTTPublishAsync.mockClear();
+            device.modelID = definition.model;
+            const message = {
+                device,
+                endpoint: device.getEndpoint(1),
+                type: "readResponse",
+                cluster: "genBasic",
+                data: {modelId: definition.model},
+                linkquality: 42,
+            };
+            await mockZHEvents.message(message);
+            await flushPromises();
+            expect(entity.definition).toBe(definition);
+            const topic = `homeassistant/sensor/${device.ieeeAddr}/temperature/config`;
+            const discovery = mockMQTTPublishAsync.mock.calls.find(([publishedTopic]) => publishedTopic === topic);
+            expect(discovery).toBeDefined();
+            expect(JSON.parse(discovery![1])).toMatchObject({
+                device: {model: definition.description, model_id: definition.model, manufacturer: definition.vendor},
+            });
+
+            mockMQTTPublishAsync.mockClear();
+            await mockZHEvents.message(message);
+            await flushPromises();
+            expect(mockMQTTPublishAsync.mock.calls.filter(([publishedTopic]) => publishedTopic.startsWith("homeassistant/"))).toHaveLength(0);
+        } finally {
+            findByDevice.mockRestore();
+            device.modelID = modelID;
+            await entity.resolveDefinition();
+        }
+    });
+
     it("Should discover analog input on unsupported devices with device class and name", () => {
         const payload = {
             availability: [
